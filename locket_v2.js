@@ -1,90 +1,207 @@
-var ua = $request.headers["User-Agent"] || $request.headers["user-agent"] || "";
+(function () {
+  function parsePlainObject(str) {
+    if (typeof str !== "string") return null;
+    try {
+      var val = JSON.parse(str);
+      return val && typeof val === "object" && !Array.isArray(val) ? val : null;
+    } catch (e) {
+      return null;
+    }
+  }
 
-if ($response && $response.body && ua.includes("Locket")) {
+  function hasKey(obj, k) {
+    return Object.prototype.hasOwnProperty.call(obj, k);
+  }
+
+  function updateDuration(obj, keys, duration, durationStr) {
+    var changed = false;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (!hasKey(obj, k)) continue;
+      if (typeof obj[k] === "number" && obj[k] < duration) {
+        obj[k] = duration;
+        changed = true;
+      } else if (typeof obj[k] === "string" && obj[k].trim() !== "") {
+        var num = parseFloat(obj[k]);
+        if (!isNaN(num) && num < duration) {
+          obj[k] = durationStr;
+          changed = true;
+        }
+      }
+    }
+    return changed;
+  }
+
+  function raiseSizeLimit(obj, keys, targetBytes) {
+    var changed = false;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (!hasKey(obj, k)) continue;
+      if (obj[k] === null || (typeof obj[k] === "string" && obj[k].trim() === "")) continue;
+      var cur = Number(obj[k]);
+      if (isNaN(cur) || cur >= targetBytes) continue;
+      if (typeof obj[k] === "number") {
+        obj[k] = targetBytes;
+        changed = true;
+      } else if (typeof obj[k] === "string") {
+        obj[k] = String(targetBytes);
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
+  function enableBoolLike(obj, keys) {
+    var changed = false;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (!hasKey(obj, k)) continue;
+      if (obj[k] === false) {
+        obj[k] = true;
+        changed = true;
+      } else if (obj[k] === "false" || obj[k] === "0") {
+        obj[k] = "true";
+        changed = true;
+      }
+    }
+    return changed;
+  }
+
   try {
-    var obj = JSON.parse($response.body);
-    obj.entries = obj.entries || {};
+    if (typeof $response === "undefined" || !$response.body) {
+      $done({});
+      return;
+    }
+    if (typeof $response.status === "number" && $response.status !== 200) {
+      $done({});
+      return;
+    }
 
-    // 1. Mở khóa các cổng tính năng (Feature Gates)
-    var gates = {};
-    try { gates = JSON.parse(obj.entries.feature_gates || "{}"); } catch (e) {}
-    Object.assign(gates, {
-      app_icon_picker: "enabled",
-      camera_roll: "enabled",
-      camera_theme: "enabled",
-      locket_views: "enabled",
-      long_captions: "enabled",
-      longer_video: "enabled",
-      unlimited_friends: "enabled",
-      profile_badge: "enabled",
-      remove_ads: "enabled",
-      video: "enabled",
-      custom_widget_frames: "enabled",
-      streak_recovery: "enabled"
-    });
-    obj.entries.feature_gates = JSON.stringify(gates);
+    var headers = (typeof $request !== "undefined" && $request.headers) || {};
+    var ua = "";
+    for (var hk in headers) {
+      if (hasKey(headers, hk) && hk.toLowerCase() === "user-agent") {
+        ua = String(headers[hk] || "").toLowerCase();
+        break;
+      }
+    }
+    var url = (typeof $request !== "undefined" && typeof $request.url === "string"
+      ? $request.url
+      : "").toLowerCase();
 
-    // 2. Cấu hình quay video 60s & Camera
-    var DURATION = 60.0;
-    var durationStr = DURATION.toString();
+    if (ua.indexOf("locket") === -1 && url.indexOf("locket") === -1) {
+      $done({});
+      return;
+    }
 
-    var cam = {};
-    try { cam = JSON.parse(obj.entries.camera || "{}"); } catch (e) {}
-    Object.assign(cam, {
-      gold_max_duration: DURATION,
-      goldMaxDuration: DURATION,
-      max_duration: DURATION,
-      maxDuration: DURATION,
-      ultra_wide: true,
-      ultraWide: true,
-      volume_button: true,
-      volumeButton: true,
-      flash_button: true
-    });
-    obj.entries.camera = JSON.stringify(cam);
+    var obj = parsePlainObject($response.body);
+    var entries = obj && obj.entries && typeof obj.entries === "object" && !Array.isArray(obj.entries)
+      ? obj.entries
+      : null;
+    var keys = entries ? Object.keys(entries) : [];
+    console.log("STATE=" + (obj ? obj.state : "null") + " KEYS_COUNT=" + keys.length);
 
-    var camRoll = {};
-    try { camRoll = JSON.parse(obj.entries.camera_roll || "{}"); } catch (e) {}
-    Object.assign(camRoll, {
-      gold_max_duration: DURATION,
-      goldMaxDuration: DURATION,
-      video_max_duration: DURATION,
-      videoMaxDuration: DURATION,
-      max_duration: DURATION,
-      maxDuration: DURATION,
-      trim_max_duration: DURATION,
-      trimMaxDuration: DURATION,
-      camera_roll_max_duration: DURATION,
-      camera_roll_video_max_duration: DURATION
-    });
-    obj.entries.camera_roll = JSON.stringify(camRoll);
+    if (!keys.length) {
+      $done({});
+      return;
+    }
 
-    // 3. Bật Micro, quay dài 60s & Đăng riêng tư (Only Me)
-    Object.assign(obj.entries, {
-      profile_badge_visible: "true",
-      camera_roll_preview_enabled: "true",
-      camera_roll_video_enabled: "true",
-      camera_roll_video_upload_enabled: "true",
-      longer_camera_roll_videos_enabled: "true",
-      camera_roll_video_max_duration: durationStr,
-      camera_roll_max_duration: durationStr,
-      camera_roll_duration: durationStr,
-      max_video_duration: durationStr,
-      video_max_duration: durationStr,
-      video_trim_max_duration: durationStr,
-      trim_max_duration: durationStr,
-      gold_max_duration: durationStr,
-      goldMaxDuration: durationStr,
-      video_sound_enabled: "true",
-      microphone_enabled: "true",
-      camera_microphone_enabled: "true",
-      send_to_self_only_mode: "always_enabled"
-    });
+    var matched = {};
+    for (var m = 0; m < keys.length; m++) {
+      var mk = keys[m];
+      if (/video|duration|length|camera|size|upload|quality|mbps|mic|audio|gold|gate/i.test(mk)) {
+        matched[mk] = entries[mk];
+      }
+    }
+    console.log("MATCHED=" + JSON.stringify(matched));
 
-    $done({ body: JSON.stringify(obj) });
+    var DURATION = 45.0;
+    var durationStr = String(DURATION);
+    var MAX_BYTES = 104857600;
+    var durationKeys = [
+      "gold_max_duration",
+      "goldMaxDuration",
+      "video_max_duration",
+      "videoMaxDuration",
+      "max_video_duration",
+      "max_duration",
+      "maxDuration",
+      "trim_max_duration",
+      "trimMaxDuration",
+      "video_trim_max_duration",
+      "camera_roll_max_duration",
+      "camera_roll_video_max_duration",
+      "camera_roll_duration"
+    ];
+    var sizeKeys = ["max_file_size", "max_upload_bytes", "max_size_bytes"];
+    var modified = false;
+
+    var cam = parsePlainObject(entries.camera);
+    if (cam) {
+      var camChanged = raiseSizeLimit(cam, sizeKeys, MAX_BYTES);
+      camChanged = updateDuration(cam, durationKeys, DURATION, durationStr) || camChanged;
+      if (camChanged) {
+        entries.camera = JSON.stringify(cam);
+        modified = true;
+      }
+    }
+
+    var roll = parsePlainObject(entries.camera_roll);
+    if (roll) {
+      var rollChanged = raiseSizeLimit(roll, sizeKeys, MAX_BYTES);
+      rollChanged = updateDuration(roll, durationKeys, DURATION, durationStr) || rollChanged;
+      if (rollChanged) {
+        entries.camera_roll = JSON.stringify(roll);
+        modified = true;
+      }
+    }
+
+    var gates = parsePlainObject(entries.feature_gates);
+    if (gates) {
+      var gateKeys = ["video", "longer_video", "camera_roll", "profile_badge"];
+      var gatesChanged = false;
+      for (var g = 0; g < gateKeys.length; g++) {
+        var gk = gateKeys[g];
+        if (!hasKey(gates, gk)) continue;
+        if (typeof gates[gk] === "boolean" && gates[gk] !== true) {
+          gates[gk] = true;
+          gatesChanged = true;
+        } else if (typeof gates[gk] === "string" && gates[gk] !== "enabled") {
+          gates[gk] = "enabled";
+          gatesChanged = true;
+        }
+      }
+      if (gatesChanged) {
+        entries.feature_gates = JSON.stringify(gates);
+        modified = true;
+      }
+    }
+
+    var topDurChanged = updateDuration(entries, durationKeys, DURATION, durationStr);
+    var topSizeChanged = raiseSizeLimit(entries, sizeKeys, MAX_BYTES);
+    var topBoolChanged = enableBoolLike(entries, [
+      "camera_roll_preview_enabled",
+      "camera_roll_video_enabled",
+      "camera_roll_video_upload_enabled",
+      "internal_camera_roll_video_upload_enabled",
+      "longer_camera_roll_videos_enabled",
+      "video_sound_enabled",
+      "microphone_enabled",
+      "camera_microphone_enabled"
+    ]);
+    if (topDurChanged || topSizeChanged || topBoolChanged) {
+      modified = true;
+    }
+
+    if (modified) {
+      console.log("MODIFIED=true");
+      $done({ body: JSON.stringify(obj) });
+    } else {
+      console.log("MODIFIED=false");
+      $done({});
+    }
   } catch (e) {
+    console.log("ERR=" + e.message);
     $done({});
   }
-} else {
-  $done({});
-}
+})();
