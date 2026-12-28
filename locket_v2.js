@@ -5,6 +5,7 @@ if ($response && $response.body && ua.includes("Locket")) {
     var obj = JSON.parse($response.body);
     obj.entries = obj.entries || {};
 
+    // 1. Mở khóa các cổng tính năng (Feature Gates)
     var gates = {};
     try { gates = JSON.parse(obj.entries.feature_gates || "{}"); } catch (e) {}
     Object.assign(gates, {
@@ -23,7 +24,8 @@ if ($response && $response.body && ua.includes("Locket")) {
     });
     obj.entries.feature_gates = JSON.stringify(gates);
 
-    var DURATION = 45.0;
+    // 2. Cấu hình quay video 60s & Camera
+    var DURATION = 60.0;
     var durationStr = DURATION.toString();
 
     var cam = {};
@@ -57,6 +59,7 @@ if ($response && $response.body && ua.includes("Locket")) {
     });
     obj.entries.camera_roll = JSON.stringify(camRoll);
 
+    // 3. Bật Micro, quay dài 60s & Đăng riêng tư (Only Me)
     Object.assign(obj.entries, {
       profile_badge_visible: "true",
       camera_roll_preview_enabled: "true",
